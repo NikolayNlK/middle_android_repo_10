@@ -94,6 +94,7 @@ fun WeatherScreen(viewModel: WeatherViewModel, modifier: Modifier = Modifier) {
         
         if (isLoading && weatherData == null) {
             Text("Loading weather data...")
+            return
         }
         
         

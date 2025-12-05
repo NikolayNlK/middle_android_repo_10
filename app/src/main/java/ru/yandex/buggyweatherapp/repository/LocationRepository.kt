@@ -4,36 +4,26 @@ import android.content.Context
 import android.location.Geocoder
 import android.os.Looper
 import android.util.Log
-import com.google.android.gms.location.FusedLocationProviderClient
-import com.google.android.gms.location.LocationCallback
-import com.google.android.gms.location.LocationRequest
-import com.google.android.gms.location.LocationResult
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
+import androidx.annotation.WorkerThread
+import com.google.android.gms.location.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import ru.yandex.buggyweatherapp.model.Location
-import ru.yandex.buggyweatherapp.utils.LocationTracker
-import java.util.Locale
+import java.util.*
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 class LocationRepository(
-    
     private val context: Context
 ) {
-    
-    private val fusedLocationClient: FusedLocationProviderClient = 
+
+    private val fusedLocationClient: FusedLocationProviderClient =
         LocationServices.getFusedLocationProviderClient(context)
-    
-    
-    private var currentLocation: Location? = null
-    
-    
-    private var locationCallback: ((Location?) -> Unit)? = null
-    
-    
-    fun getCurrentLocation(callback: (Location?) -> Unit) {
+
+    @WorkerThread
+    suspend fun getCurrentLocation(scope: CoroutineScope): Location = suspendCoroutine { continuation ->
         try {
-            locationCallback = callback
-            
-            
             fusedLocationClient.lastLocation
                 .addOnSuccessListener { location ->
                     if (location != null) {
@@ -41,47 +31,44 @@ class LocationRepository(
                             latitude = location.latitude,
                             longitude = location.longitude
                         )
-                        currentLocation = userLocation
-                        callback(userLocation)
+                        continuation.resume(userLocation)
                     } else {
-                        
-                        requestLocationUpdates(callback)
+                        scope.launch {
+                            continuation.resume(requestLocationUpdates())
+                        }
                     }
                 }
                 .addOnFailureListener { e ->
                     Log.e("LocationRepository", "Error getting location", e)
-                    callback(null)
+                    continuation.resumeWithException(e)
                 }
         } catch (e: SecurityException) {
             Log.e("LocationRepository", "Location permission not granted", e)
-            callback(null)
+            continuation.resumeWithException(e)
         }
     }
-    
-    
-    private fun requestLocationUpdates(callback: (Location?) -> Unit) {
+
+    @WorkerThread
+    private suspend fun requestLocationUpdates(): Location = suspendCoroutine { continuation ->
         try {
             val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10000)
                 .setWaitForAccurateLocation(false)
                 .setMinUpdateIntervalMillis(5000)
                 .build()
-            
+
             val locationCallback = object : LocationCallback() {
                 override fun onLocationResult(locationResult: LocationResult) {
                     locationResult.lastLocation?.let { location ->
-                        val userLocation = Location(
-                            latitude = location.latitude,
-                            longitude = location.longitude
+                        continuation.resume(
+                            Location(
+                                latitude = location.latitude,
+                                longitude = location.longitude
+                            )
                         )
-                        currentLocation = userLocation
-                        callback(userLocation)
-                        
-                        
                     }
                 }
             }
-            
-            
+
             fusedLocationClient.requestLocationUpdates(
                 locationRequest,
                 locationCallback,
@@ -89,14 +76,13 @@ class LocationRepository(
             )
         } catch (e: SecurityException) {
             Log.e("LocationRepository", "Location permission not granted", e)
-            callback(null)
+            continuation.resumeWithException(e)
         }
     }
     
-    
+    @WorkerThread
     fun getCityNameFromLocation(location: Location): String? {
         try {
-            
             val geocoder = Geocoder(context, Locale.getDefault())
             
             @Suppress("DEPRECATION")
@@ -119,11 +105,4 @@ class LocationRepository(
             return null
         }
     }
-    
-    
-    fun startLocationTracking() {
-        LocationTracker.getInstance(context).startTracking()
-    }
-    
-    
 }
